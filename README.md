@@ -50,7 +50,7 @@ One 1,268 GB orphan collection turned out to be ingested "in situ" — its tiles
 ## Repo Layout
 ```
 docs/          the guide, the audit, and the figures they reference
-scripts/       six read-only audit tools plus the workbook builder
+scripts/       seven read-only audit and pre-ingest tools plus the workbook builder
 data/          the inputs and outputs of the 2026-09-21/22/23 runs
 data/tile-dumps/   raw tile domains for seven coverages, gzipped
 data/physical_sizes.csv   every collection's real disk size, from RASBASE
@@ -209,6 +209,8 @@ collision, renamed, or a shadow collection squatting on a live coverage's name. 
 All three have `--self-test` and detailed module docstrings.
 
 `rasdaman_metadata_check.py` finds coverages whose metadata contains the word "into" (which empties every encoded response) and probes each with a one-cell `encode()` to confirm. `--text` scans a recipe or `ncdump -h` output before ingest. Needs no credentials. See [docs/rasdaman-metadata-into.md](docs/rasdaman-metadata-into.md).
+
+`rasdaman_preingest_check.py` checks a wcst_import recipe (netCDF slicer) against its input files before ingest: Y axis decreasing when the recipe takes its resolution from the file (otherwise wcst_import fails with "Geo resolution for axis 'lat' must be negative"), `gridOrder` matching the `ncdump -h` dimension order, X stored before Y (warning), and, on the server, every input file readable by the rasdaman service user. Exits 1 on any error. Needs `ncdump`; `--self-test` needs `ncgen`. See the [tiling guide](docs/rasdaman-tiling-guide.md#10-before-a-full-ingest), Section 10.
 
 ## Caveats
 

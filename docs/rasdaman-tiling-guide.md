@@ -42,6 +42,11 @@ This is the pairing people get wrong: **the tiling bracket is positional, and it
 
 > **Note that the spatial pair is its own trap:** `ncdump` commonly lists `y, x`, while `EPSG:3338` declares Easting (X) before Northing (Y). Both are correct; they describe different things. Most projected CRSs (UTM, State Plane, Albers, Web Mercator) put X first, while the EPSG registry declares geographic CRSs like `EPSG:4326` as **latitude before longitude** — the opposite of the `lon,lat` convention most GIS software uses. Check the CRS rather than assuming. For our purposes, we can basically ignore the order in the `crs`, as it has no effect on tiling.
 
+**The order in the *file* does matter, for two reasons that have nothing to do with tiling.** Both are in Section 10's checklist, and `scripts/rasdaman_preingest_check.py` checks them:
+
+- **Store X before Y** (`(..., lon, lat)` or `(..., x, y)`). Coverages stored Y first return transposed GeoTIFFs ([rasdaman-metadata-into.md](rasdaman-metadata-into.md) Section 8). SNAP's CMIP6 coverages are already X first: rasdaman-ingest's prep does `ds.transpose("model", "scenario", "time", "lon", "lat")`, commented "Lon, lat order is necessary Rasdaman WMS styles to work", and the recipe puts `lon` at `gridOrder` 3 and `lat` at 4 under an `...@EPSG/0/4326` `crs`. That X-first actually removes the GeoTIFF transposition is **not yet tested**.
+- **Write Y north to south** (latitude decreasing) whenever the recipe takes the Y resolution from the file. Otherwise wcst_import refuses the file. This one is certain: the error is rasdaman's own.
+
 ---
 
 ## 3. What a tile costs you
@@ -344,8 +349,22 @@ This works on coverages rasql cannot reach at all, and it is the most reliable a
 1. `wcst_import.sh --recipe general_coverage --analyze` for a dry run that doesn't touch the database.
 2. Estimate the size: `(product of all axis extents) × (bands) × (bytes per value)`. A source netCDF much smaller than this is normal — HDF5 compresses internally. Rasdaman compresses too, so `RAS_MDDOBJECTS.PhysicalSize` (Section 3.3) usually lands below this estimate once ingest finishes. If `dbinfo`'s `totalSize` reads well above it, don't panic — check `PhysicalSize` before concluding anything, since `totalSize` inflates on its own if the coverage already existed when the recipe ran (Section 3.3). `PhysicalSize` landing above the estimate would be the real warning sign; we have not seen that happen on this server.
 3. Test the tiling on a small subset before committing to a multi-hundred-GB run. A bad tile choice is expensive to discover halfway through.
-4. Keep the word "into" out of the recipe metadata and the netCDF attributes: `ncdump -h file.nc | python3 scripts/rasdaman_metadata_check.py --text -`. If it gets in, every encoded response from the coverage comes back empty. See [rasdaman-metadata-into.md](rasdaman-metadata-into.md).
-5. After ingest, run the five checks in Section 9, and spot-check one known coordinate against the source file to confirm axis order. Then run `python3 scripts/rasdaman_metadata_check.py --coverage ID --probe all` to confirm the coverage encodes.
+4. **Make the Y axis (`lat`/`y`) decrease in the input file** when the recipe takes its resolution from the file, as SNAP's recipes do: `"resolution": "${netcdf:variable:lat:resolution}"`. With latitude increasing, the computed resolution is positive and wcst_import fails. Verbatim from Zeus, ingesting `azcot_xy_wcs` (2026-12-16):
+   ```
+   Error Code: 404
+   Error Text: Failed reading response from WCS service. Detailed error: Runtime error: Failed opening connection to 'https://localhost/rasdaman/ows'.
+   Reason: Geo resolution for axis 'lat' must be negative. Given: 0.25. Hint: if the input file is netCDF/GRIB, it is required to make sure Lat (Y axis type) axis must have coordinates sorted from high to low values; use ncpdq/cdo tool to preprocess input file properly then reimport.
+   ```
+   The 404 and "Failed opening connection" are misleading: the connection was fine, and the real reason is on the `Reason:` line. Fix it in a copy of the file (never the source dataset): `ds = ds.sortby("lat", ascending=False)` (xarray) or `ncpdq -a -lat in.nc out.nc` (NCO). Only the row order changes, not the values. This is existing practice, not a new rule: rasdaman-ingest's `ardac/cmip6_common_grid/monthly/combine_regridded_data_ensemble.py` and `ardac/cmip6_indicators/combine_indicators_ensemble.py` both do `ds.sortby(ds.lat, ascending=False)` in `transpose_dims()` ("Also sort latitude in descending order"), and all eight EPSG:4326 recipes on its `main` (`dcef128`) with a `lat`/`latitude` axis take the resolution from the file, which only works with latitude descending. The rebuilt AZCOT file (`lat` 90 → 60, step −0.25) passes the check script below. **Its re-ingest on Zeus is not yet confirmed** (as of 2026-12-16).
+5. **Store X before Y** in the input file, i.e. `lon`/`x` at a lower `gridOrder` than `lat`/`y`, as SNAP's CMIP6 coverages do (Section 2). Coverages stored Y first return transposed GeoTIFFs. This is a house rule to prevent that known problem, **not yet confirmed to fix it**. The clean test case is `azcot_xy_wcs` (dims `(stat, period, lon, lat)`, `lon` at `gridOrder` 2, `lat` at 3): request a small GeoTIFF window and compare it with the source file, as was done for GIPL. `stat(0)`, `period(0)` is the season's `t2_min` in °F.
+6. Keep the word "into" out of the recipe metadata and the netCDF attributes: `ncdump -h file.nc | python3 scripts/rasdaman_metadata_check.py --text -`. If it gets in, every encoded response from the coverage comes back empty. See [rasdaman-metadata-into.md](rasdaman-metadata-into.md).
+7. **Run the pre-ingest check on the server**, against the copied files:
+   ```bash
+   python3 scripts/rasdaman_preingest_check.py recipe.json                                   # on Zeus: the recipe's input.paths
+   python3 scripts/rasdaman_preingest_check.py recipe.json --file local.nc --skip-access     # a local copy, before copying it
+   ```
+   It checks steps 4 and 5, that each axis's `gridOrder` matches the band variable's `ncdump -h` dimension order (Section 2), and that every directory above each input file is enterable, and the file readable, by "others". It exits 1 on any error. That last check is a precaution: an AZCOT ingest failed with "permission denied" even after `chmod 777 *` inside the coverage's folder, and the likely cause is that the folders were copied owner-only (`scp -r` and `rsync -a` keep a `drwx------` source mode, and `chmod 777 *` doesn't change the folder itself or its parents). **That this was the cause is not yet confirmed.** If you hit it, `namei -l <file>` shows the mode of every path component, and `chmod -R a+rX <the folder you copied>` makes directories 755 and files 644.
+8. After ingest, run the five checks in Section 9, and spot-check one known coordinate against the source file to confirm axis order. Then run `python3 scripts/rasdaman_metadata_check.py --coverage ID --probe all` to confirm the coverage encodes.
 
 ---
 
