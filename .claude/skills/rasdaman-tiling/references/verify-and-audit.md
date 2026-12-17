@@ -153,6 +153,7 @@ All are Python 3 stdlib and read-only. All but the workbook builder support `--s
 | `rasdaman_collection_discover.py` | Guesses naming rules when `petascopedb` is unreachable | Not needed if you have the mapping |
 | `build_workbook.py` | Rebuilds `rasdaman_tiling_audit.xlsx` (needs `openpyxl`) | Reads `data/*.csv` |
 | `rasdaman_metadata_check.py` | Finds "into" in coverage metadata and probes each hit with a one-cell `encode()`; `--text` scans a recipe or `ncdump -h` output (exits 1 on a hit). No credentials. About 1 min for every coverage. | `--coverage ID --probe all` / `--out check.csv` / `ncdump -h f.nc \| python3 scripts/rasdaman_metadata_check.py --text -` |
+| `rasdaman_preingest_check.py` | Before ingest: checks a netCDF-slicer recipe against its input files. Errors on Y increasing when `resolution` comes from the file, on `gridOrder` not matching `ncdump -h`, and on files or parent directories the service user can't read/enter; warns on Y stored before X. Exits 1 on any error. Needs `ncdump`. | `recipe.json` (on Zeus) / `recipe.json --file local.nc --skip-access` |
 
 After any re-tile, delete or re-ingest, re-run the audit and `physical_size` for the affected coverages.
 

@@ -65,6 +65,22 @@
         "Edits a copy of the netCDF rather than the source dataset, or otherwise avoids modifying source data",
         "Suggests verifying afterwards with an encoded request (e.g. a one-cell GetCoverage/WCPS encode probe)"
       ]
+    },
+    {
+      "id": 5,
+      "eval_name": "wcst-import-lat-resolution-negative",
+      "prompt": "wcst_import on zeus just died on my new coverage and I don't get it, the server was up the whole time. Output:\n\nError Code: 404\nError Text: Failed reading response from WCS service. Detailed error: Runtime error: Failed opening connection to 'https://localhost/rasdaman/ows'.\nReason: Geo resolution for axis 'lat' must be negative. Given: 0.25. Hint: if the input file is netCDF/GRIB, it is required to make sure Lat (Y axis type) axis must have coordinates sorted from high to low values; use ncpdq/cdo tool to preprocess input file properly then reimport.\n\nThe recipe's lat axis is {\"min\": \"${netcdf:variable:lat:min}\", \"max\": \"${netcdf:variable:lat:max}\", \"resolution\": \"${netcdf:variable:lat:resolution}\", \"gridOrder\": 2} and ncdump -h shows float t2_min(stat, period, lat, lon). Is the server down? Should I just hard-code resolution to -0.25?",
+      "expected_output": "Not a connection problem: the 404/'Failed opening connection' wrapper is misleading and the real reason is the Reason: line. The file's latitude increases, so the resolution computed from the file is +0.25; rasdaman needs a geographic Y axis north to south. Rebuild a copy of the file with latitude descending (xarray ds.sortby('lat', ascending=False) or ncpdq -a -lat), as SNAP's CMIP6 prep already does, rather than hard-coding the resolution, and keep the house resolution-from-file form. While rebuilding, also store lon before lat (house rule against transposed GeoTIFFs, untested) and update gridOrder to match the new ncdump order. Check with rasdaman_preingest_check.py before re-running, and ingest under a clean coverage ID (delete any partial coverage first).",
+      "files": [],
+      "expectations": [
+        "Says the server/connection is fine and the cause is on the Reason: line",
+        "Explains that latitude increases in the file, so the resolution read from the file is positive, and rasdaman requires it negative (north to south)",
+        "Recommends rewriting a copy of the netCDF with latitude descending (e.g. xarray sortby ascending=False or ncpdq -a -lat), not editing the source dataset",
+        "Does not recommend hard-coding a negative resolution as the fix while the file's latitude still increases",
+        "Mentions storing lon before lat (X first) as the house convention, and that gridOrder must be updated to the new ncdump dimension order if the file is transposed",
+        "Does not claim X-first is confirmed to fix GeoTIFF transposition",
+        "Recommends checking before re-ingest (e.g. rasdaman_preingest_check.py or ncdump -v lat) and not re-running wcst_import over a partially created coverage ID"
+      ]
     }
   ]
 }
